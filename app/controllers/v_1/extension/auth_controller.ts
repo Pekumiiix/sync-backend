@@ -34,7 +34,7 @@ export default class AuthController {
     const formattedResponse: ExtensionSignInResponse = await ctx.serialize(
       {
         token: token.value!.release(),
-        user: UserTransformer.transform(user).useVariant('forExtension'),
+        user: UserTransformer.transform(user),
       },
       'Extension login successful!'
     )

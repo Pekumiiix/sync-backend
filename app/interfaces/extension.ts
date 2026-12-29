@@ -6,7 +6,7 @@ export interface ExtensionSignInResponse {
   message: string
   data: {
     token: string
-    user: Data.User.Variants['forExtension']
+    user: Data.User
   }
 }
 
@@ -16,6 +16,7 @@ export interface ExtensionStatusResponse {
   data: {
     total: number
     processed: number
+    failed: number
     isComplete: boolean
   }
 }

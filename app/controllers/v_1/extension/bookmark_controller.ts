@@ -19,15 +19,15 @@ export default class BookmarkController {
     const uniqueUrls = [...new Set(urls)]
     const cooldownHours = user.settings.syncFrequencyInHours
 
-    if (cooldownHours > 0 && user.lastSyncedAt) {
-      const nextSyncAllowedAt = user.lastSyncedAt.plus({ hours: cooldownHours })
+    // if (cooldownHours > 0 && user.lastSyncedAt) {
+    //   const nextSyncAllowedAt = user.lastSyncedAt.plus({ hours: cooldownHours })
 
-      if (DateTime.now() < nextSyncAllowedAt) {
-        return response.tooManyRequests(
-          apiError('Sync frequency limit reached. Please try again later.')
-        )
-      }
-    }
+    //   if (DateTime.now() < nextSyncAllowedAt) {
+    //     return response.tooManyRequests(
+    //       apiError('Sync frequency limit reached. Please try again later.')
+    //     )
+    //   }
+    // }
 
     const unsortedFolder = await user
       .related('ownedFolders')
@@ -43,7 +43,8 @@ export default class BookmarkController {
     const trackerKey = `sync_tracker:${user.id}`
 
     await redis.hset(trackerKey, 'total', uniqueUrls.length)
-    await redis.hsetnx(trackerKey, 'processed', 0)
+    await redis.hset(trackerKey, 'processed', 0)
+    await redis.hset(trackerKey, 'failed', 0)
     await redis.expire(trackerKey, 60 * 60 * 24)
 
     for (const url of uniqueUrls) {
@@ -74,7 +75,7 @@ export default class BookmarkController {
 
     if (!data || !data.total) {
       const formattedResponse: ExtensionStatusResponse = await ctx.serialize(
-        { total: 0, processed: 0, isComplete: true },
+        { total: 0, processed: 0, failed: 0, isComplete: true },
         'No sync process found.'
       )
 
@@ -83,14 +84,11 @@ export default class BookmarkController {
 
     const total = Number.parseInt(data.total, 10)
     const processed = Number.parseInt(data.processed, 10)
-    const isComplete = processed >= total
-
-    if (isComplete) {
-      await redis.del(trackerKey)
-    }
+    const failed = Number.parseInt(data.failed ?? '0', 10)
+    const isComplete = processed + failed >= total
 
     const formattedResponse: ExtensionStatusResponse = await ctx.serialize(
-      { total, processed, isComplete },
+      { total, processed, failed, isComplete },
       'Sync status retrieved successfully.'
     )
 

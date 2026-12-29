@@ -38,7 +38,12 @@ export default class ProcessBookmarkJob extends Job {
 
     if (!user) {
       logger.warn(`User ${userId} not found. Discarding ProcessBookmarkJob for ${url}.`)
+      await this.recordResult(userId, 'failed')
       return
+    }
+
+    if (user.settings.autoMergeDuplicate) {
+      // Implement auto-merge logic here
     }
 
     const openGraphData = await this.metadataExtractorService.extract(url)
@@ -56,7 +61,7 @@ export default class ProcessBookmarkJob extends Job {
       browser,
     })
 
-    await redis.hincrby(`sync_tracker:${payload.userId}`, 'processed', 1)
+    await this.recordResult(userId, 'succeeded')
   }
 
   /**
@@ -70,5 +75,17 @@ export default class ProcessBookmarkJob extends Job {
       },
       '[ProcessBookmark] Job permanently failed'
     )
+
+    const failedCount = await this.recordResult(payload.userId, 'failed')
+    logger.info(
+      { userId: payload.userId, failedCount },
+      '[ProcessBookmark] Failed sync count updated'
+    )
+  }
+
+  private async recordResult(userId: string, outcome: 'succeeded' | 'failed'): Promise<number> {
+    const trackerKey = `sync_tracker:${userId}`
+
+    return redis.hincrby(trackerKey, outcome === 'succeeded' ? 'processed' : 'failed', 1)
   }
 }

@@ -46,44 +46,4 @@ export default class UserTransformer extends BaseTransformer<User> {
       },
     }
   }
-
-  async forExtension() {
-    const baseData = this.pick(this.resource, [
-      'id',
-      'firstName',
-      'lastName',
-      'email',
-      'createdAt',
-      'updatedAt',
-      'avatarUrl',
-      'location',
-      'isEmailVerified',
-    ])
-
-    const rawSettings: UserSettingsSchema = this.resource.settings || {}
-
-    const formattedSettings = {
-      management: {
-        autoMergeDuplicate: rawSettings.autoMergeDuplicate ?? false,
-      },
-      notification: {
-        notifyOnNewMember: rawSettings.notifyOnNewMember ?? true,
-        notifyOnNewBookmark: rawSettings.notifyOnNewBookmark ?? true,
-      },
-      sync: {
-        frequency: rawSettings.syncFrequencyInHours,
-      },
-    }
-
-    return {
-      ...baseData,
-      settings: formattedSettings,
-      subscription: {
-        plan: this.resource.plan,
-        isActive: this.resource.subscriptionExpiresAt
-          ? this.resource.subscriptionExpiresAt > DateTime.now()
-          : false,
-      },
-    }
-  }
 }

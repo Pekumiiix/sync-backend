@@ -19,15 +19,15 @@ export default class BookmarkController {
     const uniqueUrls = [...new Set(urls)]
     const cooldownHours = user.settings.syncFrequencyInHours
 
-    // if (cooldownHours > 0 && user.lastSyncedAt) {
-    //   const nextSyncAllowedAt = user.lastSyncedAt.plus({ hours: cooldownHours })
+    if (cooldownHours > 0 && user.lastSyncedAt) {
+      const nextSyncAllowedAt = user.lastSyncedAt.plus({ hours: cooldownHours })
 
-    //   if (DateTime.now() < nextSyncAllowedAt) {
-    //     return response.tooManyRequests(
-    //       apiError('Sync frequency limit reached. Please try again later.')
-    //     )
-    //   }
-    // }
+      if (DateTime.now() < nextSyncAllowedAt) {
+        return response.tooManyRequests(
+          apiError('Sync frequency limit reached. Please try again later.')
+        )
+      }
+    }
 
     const unsortedFolder = await user
       .related('ownedFolders')

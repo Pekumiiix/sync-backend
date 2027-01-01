@@ -16,6 +16,7 @@ export default class SearchController {
 
   async index(ctx: HttpContext) {
     const { request, response, auth } = ctx
+
     const user = auth.user!
 
     const data = await request.validateUsing(searchQueryValidator, { data: request.qs() })
@@ -45,7 +46,11 @@ export default class SearchController {
 
     const data = await request.validateUsing(searchQueryValidator, { data: request.qs() })
 
-    const { bookmarks, meta } = await this.searchService.searchBookmarksInFolder(folderId, data)
+    const { bookmarks, meta } = await this.searchService.searchBookmarksInFolder(
+      folderId,
+      data,
+      user.id
+    )
 
     const formattedResponse: SearchResponse = await ctx.serialize(
       {

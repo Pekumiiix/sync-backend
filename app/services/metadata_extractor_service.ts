@@ -7,6 +7,15 @@ import crypto from 'node:crypto'
 import redis from '@adonisjs/redis/services/main'
 import type { UrlData } from '#interfaces/bookmarks'
 
+const IMAGE_META_KEYS = [
+  'og:image',
+  'og:image:url',
+  'og:image:secure_url',
+  'twitter:image',
+  'twitter:image:src',
+  'image',
+]
+
 export default class MetadataExtractorService {
   private readonly CACHE_TTL_SECONDS = 60 * 60 * 24
   private readonly USER_AGENT =
@@ -61,16 +70,7 @@ export default class MetadataExtractorService {
 
       const parsedUrl = new URL(targetUrl)
       const hostname = parsedUrl.hostname
-
-      const rawImage =
-        $('meta[property="og:image"]').attr('content') ||
-        $('meta[name="twitter:image"]').attr('content') ||
-        null
-
-      const rawFavicon =
-        $('link[rel="icon"]').attr('href') ||
-        $('link[rel="shortcut icon"]').attr('href') ||
-        '/favicon.ico'
+      const baseUrl = this.resolveUrl($('base[href]').first().attr('href'), targetUrl) ?? targetUrl
 
       return {
         title:
@@ -83,10 +83,10 @@ export default class MetadataExtractorService {
           $('meta[name="twitter:description"]').attr('content') ||
           $('meta[name="description"]').attr('content') ||
           null,
-        coverImageUrl: this.resolveUrl(rawImage, targetUrl),
+        coverImageUrl: this.extractCoverImageUrl($, baseUrl),
         url: $('meta[property="og:url"]').attr('content') || targetUrl,
         websiteName: $('meta[property="og:site_name"]').attr('content') || null,
-        faviconUrl: this.resolveUrl(rawFavicon, targetUrl),
+        faviconUrl: this.extractFaviconUrl($, baseUrl),
         domain: hostname.replace('www.', ''),
       }
     } catch (error) {
@@ -95,6 +95,129 @@ export default class MetadataExtractorService {
       }
       throw error
     }
+  }
+
+  private extractCoverImageUrl($: cheerio.CheerioAPI, baseUrl: string): string | null {
+    const metadataByKey = new Map<string, string[]>()
+
+    $('meta[property], meta[name], meta[itemprop]').each((_, element) => {
+      const meta = $(element)
+      const content = meta.attr('content')?.trim()
+      if (!content) return
+
+      for (const attribute of ['property', 'name', 'itemprop']) {
+        const key = meta.attr(attribute)?.trim().toLowerCase()
+        if (!key || !IMAGE_META_KEYS.includes(key)) continue
+
+        const values = metadataByKey.get(key) ?? []
+        values.push(content)
+        metadataByKey.set(key, values)
+      }
+    })
+
+    const candidates = IMAGE_META_KEYS.flatMap((key) => metadataByKey.get(key) ?? [])
+
+    $('link[rel][href]').each((_, element) => {
+      const link = $(element)
+      const rel = link.attr('rel')?.toLowerCase().split(/\s+/) ?? []
+      const href = link.attr('href')?.trim()
+      if (href && rel.includes('image_src')) candidates.push(href)
+    })
+
+    $('img[itemprop][src]').each((_, element) => {
+      const image = $(element)
+      const itemprop = image.attr('itemprop')?.toLowerCase().split(/\s+/) ?? []
+      const src = image.attr('src')?.trim()
+      if (src && itemprop.includes('image')) candidates.push(src)
+    })
+
+    $('script[type]').each((_, element) => {
+      const script = $(element)
+      const type = script.attr('type')?.split(';')[0].trim().toLowerCase()
+      if (type !== 'application/ld+json') return
+
+      try {
+        candidates.push(...this.getStructuredImageCandidates(JSON.parse(script.text())))
+      } catch {
+        // Ignore malformed JSON-LD and continue with other image metadata.
+      }
+    })
+
+    return this.firstResolvableUrl(candidates, baseUrl)
+  }
+
+  private getStructuredImageCandidates(value: unknown, isImageValue = false): string[] {
+    if (typeof value === 'string') return isImageValue ? [value] : []
+    if (Array.isArray(value)) {
+      return value.flatMap((item) => this.getStructuredImageCandidates(item, isImageValue))
+    }
+    if (!value || typeof value !== 'object') return []
+
+    const candidates: string[] = []
+    for (const [key, nestedValue] of Object.entries(value)) {
+      const normalizedKey = key.toLowerCase()
+
+      if (
+        isImageValue &&
+        (normalizedKey === 'url' || normalizedKey === 'contenturl') &&
+        typeof nestedValue === 'string'
+      ) {
+        candidates.push(nestedValue)
+      } else {
+        candidates.push(
+          ...this.getStructuredImageCandidates(nestedValue, normalizedKey === 'image')
+        )
+      }
+    }
+
+    return candidates
+  }
+
+  private extractFaviconUrl($: cheerio.CheerioAPI, baseUrl: string): string | null {
+    const candidates: { url: string; relationPriority: number; size: number }[] = []
+
+    $('link[rel][href]').each((_, element) => {
+      const link = $(element)
+      const relations = link.attr('rel')?.toLowerCase().split(/\s+/) ?? []
+      const relationPriority = relations.includes('icon')
+        ? 3
+        : relations.includes('apple-touch-icon-precomposed') ||
+            relations.includes('apple-touch-icon')
+          ? 2
+          : relations.includes('mask-icon')
+            ? 1
+            : 0
+      const href = link.attr('href')?.trim()
+      if (relationPriority === 0 || !href) return
+
+      const url = this.resolveUrl(href, baseUrl)
+      if (!url) return
+
+      const sizes = link.attr('sizes')?.toLowerCase().split(/\s+/) ?? []
+      const size = sizes.reduce((largest, value) => {
+        if (value === 'any') return Number.MAX_SAFE_INTEGER
+
+        const dimensions = value.match(/^(\d+)x(\d+)$/)
+        if (!dimensions) return largest
+
+        return Math.max(largest, Number(dimensions[1]) * Number(dimensions[2]))
+      }, 0)
+
+      candidates.push({ url, relationPriority, size })
+    })
+
+    candidates.sort((a, b) => b.relationPriority - a.relationPriority || b.size - a.size)
+
+    return candidates[0]?.url ?? this.resolveUrl('/favicon.ico', baseUrl)
+  }
+
+  private firstResolvableUrl(candidates: string[], baseUrl: string): string | null {
+    for (const candidate of candidates) {
+      const url = this.resolveUrl(candidate, baseUrl)
+      if (url) return url
+    }
+
+    return null
   }
 
   private ssrfSafeLookup = (
@@ -161,7 +284,9 @@ export default class MetadataExtractorService {
     if (!parsedPath) return null
 
     try {
-      return new URL(parsedPath, baseUrl).href
+      const url = new URL(parsedPath.trim(), baseUrl)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+      return url.href
     } catch {
       return null
     }

@@ -2,6 +2,7 @@ import { inject } from '@adonisjs/core'
 import { Exception } from '@adonisjs/core/exceptions'
 import db from '@adonisjs/lucid/services/db'
 import hash from '@adonisjs/core/services/hash'
+import { type TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { DateTime } from 'luxon'
 
 import Invitation from '#models/invitation'
@@ -18,6 +19,14 @@ export class InvitationService {
     protected folderService: FolderService,
     protected memberService: MemberService
   ) {}
+
+  private _invitationQuery(token: string, email: string, trx?: TransactionClientContract) {
+    return Invitation.query({ client: trx })
+      .where('token', token)
+      .where('email', email)
+      .preload('inviter', (query) => query.select('first_name', 'last_name', 'avatar_url'))
+      .preload('folder', (query) => query.select('name', 'password'))
+  }
 
   async getUserInvitations(user: User) {
     const baseQuery = Invitation.query()
@@ -111,11 +120,7 @@ export class InvitationService {
 
   async acceptInvitation(token: string, user: User, password?: string) {
     return await db.transaction(async (trx) => {
-      const invitation = await Invitation.query({ client: trx })
-        .where('token', token)
-        .where('email', user.email)
-        .preload('inviter', (query) => query.select('first_name', 'last_name', 'avatar_url'))
-        .preload('folder', (query) => query.select('name', 'password'))
+      const invitation = await this._invitationQuery(token, user.email, trx)
         .forUpdate()
         .firstOrFail()
 
@@ -171,12 +176,7 @@ export class InvitationService {
   }
 
   async declineInvitation(token: string, user: User) {
-    const invitation = await Invitation.query()
-      .where('token', token)
-      .where('email', user.email)
-      .preload('inviter', (query) => query.select('first_name', 'last_name', 'avatar_url'))
-      .preload('folder', (query) => query.select('name', 'password'))
-      .first()
+    const invitation = await this._invitationQuery(token, user.email).first()
 
     if (!invitation) {
       throw new Exception('Invitation not found.', { status: 404 })
